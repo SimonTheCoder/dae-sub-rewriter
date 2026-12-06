@@ -3,6 +3,7 @@
 import base64
 import os
 import sys
+import tempfile
 import unittest
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -92,6 +93,14 @@ class TestRewrite(unittest.TestCase):
 
     def test_empty_input(self):
         self.assertEqual(rewriter.rewrite(b"", EXIT_URI, EXIT_NAME), b"\n")
+
+    def test_cache_is_private(self):
+        with tempfile.TemporaryDirectory() as d:
+            path = os.path.join(d, "css.txt")
+            rewriter.write_cache(path, b"trojan://secret\n")
+            self.assertEqual(open(path, "rb").read(), b"trojan://secret\n")
+            self.assertEqual(os.stat(path).st_mode & 0o777, 0o600)
+            self.assertFalse(os.path.exists(path + ".tmp"))
 
     def test_exit_uri_fragment_is_replaced(self):
         out = rewriter.rewrite(

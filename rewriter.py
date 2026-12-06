@@ -134,6 +134,19 @@ def rewrite(raw: bytes, exit_uri: str, exit_name: str = DEFAULT_EXIT_NAME) -> by
     return ("\n".join(out) + "\n").encode("utf-8")
 
 
+def write_cache(path: str, body: bytes) -> None:
+    """Write the cached rewrite atomically with 0600.
+
+    The cache holds live node credentials (subscription content), so it must
+    not be world-readable; os.replace keeps readers from seeing a partial file.
+    """
+    tmp = path + ".tmp"
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "wb") as f:
+        f.write(body)
+    os.replace(tmp, path)
+
+
 # ---------------------------------------------------------------------------
 # HTTP server
 # ---------------------------------------------------------------------------
@@ -164,8 +177,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 exit_uri=cfg["exit_uri"],
                 exit_name=cfg["exit_name"],
             )
-            with open(cache_file, "wb") as f:
-                f.write(body)
+            write_cache(cache_file, body)
         except Exception as e:
             sys.stderr.write(
                 "[rewriter] upstream %s failed: %r; serving cache\n" % (name, e)
@@ -225,7 +237,7 @@ def main() -> int:
         print("[rewriter] bad configuration: %s" % e, file=sys.stderr)
         return 1
 
-    os.makedirs(cfg["cache_dir"], exist_ok=True)
+    os.makedirs(cfg["cache_dir"], mode=0o700, exist_ok=True)
     Handler.config = cfg
     srv = http.server.ThreadingHTTPServer((cfg["bind"], cfg["port"]), Handler)
     print(
