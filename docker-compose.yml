@@ -5,15 +5,16 @@ services:
     # Uncomment to always pick up the newest `latest` when (re)starting:
     # pull_policy: always
     ports:
-      - "5680:5680"
+      - "127.0.0.1:5680:5680"
     environment:
       BIND: "0.0.0.0"
-      EXIT_URI: "trojan://user@1.2.3.4:8888?security=tls&type=tcp"
-      EXIT_NAME: "exit"
-      UPSTREAMS: '{"css": "https://provider.example.com/sub?token=CHANGE_ME"}'
-    # Or keep credentials out of this file and use an env file instead:
-    # env_file:
-    #   - .env
+      # Read from ./.env (copy .env.example first). EXIT_URI and UPSTREAMS are
+      # required: compose aborts with a clear message if either is unset.
+      EXIT_URI: "${EXIT_URI:?set EXIT_URI in .env (see .env.example)}"
+      EXIT_NAME: "${EXIT_NAME:-exit}"
+      UPSTREAMS: "${UPSTREAMS:?set UPSTREAMS in .env (see .env.example)}"
+      CACHE_DIR: /cache
+      FETCH_TIMEOUT: "${FETCH_TIMEOUT:-30}"
     volumes:
       - ./cache:/cache
     restart: unless-stopped

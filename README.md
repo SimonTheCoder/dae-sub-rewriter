@@ -29,6 +29,9 @@ you control one trusted server and want every node to terminate there.
 - Disk cache with graceful fallback when an upstream is down
 - `GET /healthz` liveness probe
 
+Deploying this with an AI agent? [`AGENTS.md`](AGENTS.md) is a step-by-step,
+verification-gated deployment runbook you can hand over as-is.
+
 ## Quick start
 
 ```bash
@@ -154,11 +157,14 @@ A prebuilt image is published to GitHub Container Registry on every push to
 `main`:
 
 ```bash
+cp .env.example .env      # fill in EXIT_URI and UPSTREAMS, then chmod 600 .env
 docker compose up -d
 ```
 
 Compose pulls `ghcr.io/simonthecoder/dae-sub-rewriter:latest` rather than
-building. To run it without Compose:
+building, and reads the credentials from `.env` (`EXIT_URI` and `UPSTREAMS` are
+required — Compose aborts with a clear message if either is missing). To run it
+without Compose:
 
 ```bash
 docker run -d -p 5680:5680 \
@@ -212,3 +218,4 @@ python3 -m unittest discover -s tests -v
 ## License
 
 [MIT](LICENSE)
+
