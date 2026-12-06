@@ -27,6 +27,15 @@ class TestDecode(unittest.TestCase):
     def test_non_utf8_bytes(self):
         self.assertIn("abc", rewriter.decode_subscription(b"\xff\xfe ss://abc@h:1#N"))
 
+    def test_base64_with_trailing_newline_and_padding(self):
+        raw = base64.b64encode(b"ss://abc@h1:8388#NodeA").decode() + "\n\n"
+        self.assertEqual(rewriter.decode_subscription(raw.encode()), "ss://abc@h1:8388#NodeA")
+
+    def test_double_base64(self):
+        inner = base64.b64encode(b"ss://abc@h1:8388#NodeA")
+        outer = base64.b64encode(inner)
+        self.assertEqual(rewriter.decode_subscription(outer), "ss://abc@h1:8388#NodeA")
+
 
 class TestNames(unittest.TestCase):
     def test_fragment_name(self):

@@ -48,22 +48,29 @@ def fetch(url: str, timeout: int = DEFAULT_FETCH_TIMEOUT) -> bytes:
         return r.read()
 
 
+def _b64decode(data: bytes) -> bytes:
+    """Tolerant base64: ignore whitespace, accept URL-safe alphabet, pad to 4."""
+    compact = b"".join(data.split())
+    compact += b"=" * (-len(compact) % 4)
+    return base64.b64decode(compact, altchars=b"-_", validate=True)
+
+
 def decode_subscription(raw: bytes) -> str:
-    """Subscriptions arrive base64-encoded; fall back to plain text."""
-    try:
-        text = base64.b64decode(raw, validate=True).decode("utf-8")
-        if "://" in text:
-            return text
-    except Exception:
-        pass
-    return raw.decode("utf-8", errors="replace")
+    """Subscriptions arrive base64-encoded (sometimes twice); fall back to plain text."""
+    text = raw
+    for _ in range(3):
+        try:
+            text = _b64decode(text).decode("utf-8").encode()
+        except (ValueError, UnicodeDecodeError):
+            break
+    return text.decode("utf-8", errors="replace")
 
 
 def channel_name(line: str) -> str:
     """Extract a short unique name from a node URI (vmess JSON ps or fragment)."""
     if line.startswith("vmess://"):
         try:
-            d = json.loads(base64.b64decode(line[8:]).decode())
+            d = json.loads(_b64decode(line[8:].encode()).decode())
             if d.get("ps"):
                 return str(d["ps"])
         except Exception:
@@ -77,7 +84,7 @@ def host_port(line: str) -> str:
     """host:port of a node URI (used to dedupe nodes)."""
     if line.startswith("vmess://"):
         try:
-            d = json.loads(base64.b64decode(line[8:]).decode())
+            d = json.loads(_b64decode(line[8:].encode()).decode())
             return f"{d.get('add', '?')}:{d.get('port', '?')}"
         except Exception:
             pass
