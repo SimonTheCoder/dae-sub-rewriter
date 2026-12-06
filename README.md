@@ -62,19 +62,23 @@ a cache it returns `502`.
 
 ## Docker
 
-```bash
-docker compose up -d
-```
-
-Or build manually:
+A prebuilt image is published to GitHub Container Registry on every push to
+`main`:
 
 ```bash
-docker build -t dae-sub-rewriter .
 docker run -d -p 5680:5680 \
   -e BIND=0.0.0.0 \
   -e EXIT_URI="trojan://user@1.2.3.4:8888?security=tls&type=tcp" \
   -e UPSTREAMS='{"css": "https://provider.example.com/sub?token=CHANGE_ME"}' \
-  dae-sub-rewriter
+  -v "$PWD/cache:/cache" \
+  ghcr.io/simonthecoder/dae-sub-rewriter:latest
+```
+
+Or build locally:
+
+```bash
+docker compose up -d --build
+# or: docker build -t dae-sub-rewriter .
 ```
 
 ## Development
