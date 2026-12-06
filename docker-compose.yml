@@ -1,0 +1,13 @@
+services:
+  rewriter:
+    build: .
+    ports:
+      - "5680:5680"
+    environment:
+      BIND: "0.0.0.0"
+      EXIT_URI: "trojan://user@1.2.3.4:8888?security=tls&type=tcp"
+      EXIT_NAME: "exit"
+      UPSTREAMS: '{"css": "https://provider.example.com/sub?token=CHANGE_ME"}'
+    volumes:
+      - ./cache:/cache
+    restart: unless-stopped

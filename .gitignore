@@ -1,0 +1,11 @@
+# Runtime cache (contains rewritten subscriptions with real credentials)
+cache/
+
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+
+# Local environment/secrets
+.env
+.env.*

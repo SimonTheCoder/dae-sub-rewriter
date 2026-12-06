@@ -1,0 +1,230 @@
+#!/usr/bin/env python3
+"""dae-sub-rewriter — generic subscription rewriter for DAE proxy chains.
+
+Rewrites any number of upstream proxy subscriptions (base64 or plain text,
+one node URI per line) into DAE "proxy-chain" lines that tunnel every node
+through a single trusted exit:
+
+    <exit-uri>#<exit-name>-via-<channel> -> <original node URI>
+
+DAE dials the exit URI directly (the GFW-exposed hop) and tunnels the
+connection through the *channel* (the original node); all traffic lands on
+the exit. This fits "unified exit" topologies where you control one trusted
+server and want every upstream node to terminate there.
+
+All configuration comes from environment variables — no hardcoded
+credentials. See README.md for the full reference.
+
+Endpoints:
+  GET /<name>     -> rewritten subscription for upstream <name> (cached)
+  GET /healthz    -> liveness probe
+"""
+
+import base64
+import http.server
+import json
+import os
+import re
+import sys
+import urllib.request
+from urllib.parse import unquote
+
+# Defaults (override via environment, see README.md)
+DEFAULT_PORT = 5680
+DEFAULT_BIND = "127.0.0.1"
+DEFAULT_CACHE_DIR = "./cache"
+DEFAULT_EXIT_NAME = "exit"
+DEFAULT_FETCH_TIMEOUT = 30
+USER_AGENT = "dae-sub-rewriter/1.0"
+
+
+# ---------------------------------------------------------------------------
+# Parsing / rewriting helpers
+# ---------------------------------------------------------------------------
+
+def fetch(url: str, timeout: int = DEFAULT_FETCH_TIMEOUT) -> bytes:
+    req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
+    with urllib.request.urlopen(req, timeout=timeout) as r:
+        return r.read()
+
+
+def decode_subscription(raw: bytes) -> str:
+    """Subscriptions arrive base64-encoded; fall back to plain text."""
+    try:
+        text = base64.b64decode(raw, validate=True).decode("utf-8")
+        if "://" in text:
+            return text
+    except Exception:
+        pass
+    return raw.decode("utf-8", errors="replace")
+
+
+def channel_name(line: str) -> str:
+    """Extract a short unique name from a node URI (vmess JSON ps or fragment)."""
+    if line.startswith("vmess://"):
+        try:
+            d = json.loads(base64.b64decode(line[8:]).decode())
+            if d.get("ps"):
+                return str(d["ps"])
+        except Exception:
+            pass
+    frag = line.rsplit("#", 1)[1] if "#" in line else ""
+    name = unquote(frag).strip()
+    return name or "unknown"
+
+
+def host_port(line: str) -> str:
+    """host:port of a node URI (used to dedupe nodes)."""
+    if line.startswith("vmess://"):
+        try:
+            d = json.loads(base64.b64decode(line[8:]).decode())
+            return f"{d.get('add', '?')}:{d.get('port', '?')}"
+        except Exception:
+            pass
+    m = re.match(r"[^@/]+://[^@]*@?([^:/?]+):(\d+)", line)
+    if m:
+        return f"{m.group(1)}:{m.group(2)}"
+    return line
+
+
+def has_cjk(s: str) -> bool:
+    return bool(re.search(r"[\u4e00-\u9fff]", s))
+
+
+def sanitize(name: str) -> str:
+    """Make a fragment-safe channel name (drop emoji/spaces, keep letters/digits/-_)."""
+    s = re.sub(r"[^0-9A-Za-z_-]+", "-", name).strip("-")
+    return s or "node"
+
+
+def rewrite(raw: bytes, exit_uri: str, exit_name: str = DEFAULT_EXIT_NAME) -> bytes:
+    """Turn a raw upstream subscription into DAE proxy-chain lines.
+
+    Nodes are deduped by host:port; status/info lines (CJK fragments like
+    剩余流量 / 套餐到期) are skipped. Each surviving node becomes a channel
+    chained through the configured exit.
+    """
+    best = {}  # host:port -> line with a clean (non-CJK) name, if any
+    for line in decode_subscription(raw).splitlines():
+        line = line.strip()
+        if not line or line.startswith("#") or "://" not in line:
+            continue
+        hp = host_port(line)
+        name = channel_name(line)
+        if has_cjk(name):
+            continue  # status/info line, not a node
+        best.setdefault(hp, line)
+
+    out = []
+    for hp, line in best.items():
+        name = sanitize(channel_name(line))
+        exit_line = f"{exit_uri}#{exit_name}-via-{name}"
+        out.append(f"{exit_line} -> {line}")
+    return ("\n".join(out) + "\n").encode("utf-8")
+
+
+# ---------------------------------------------------------------------------
+# HTTP server
+# ---------------------------------------------------------------------------
+
+class Handler(http.server.BaseHTTPRequestHandler):
+    config = None  # dict set by main()
+
+    def log_message(self, fmt, *args):
+        sys.stderr.write("[rewriter] %s\n" % (fmt % args))
+
+    def do_GET(self):
+        cfg = self.config
+        if self.path == "/healthz":
+            self.send_response(200)
+            self.end_headers()
+            self.wfile.write(b"ok")
+            return
+
+        name = self.path.strip("/")
+        if name not in cfg["upstreams"]:
+            self.send_error(404)
+            return
+
+        cache_file = os.path.join(cfg["cache_dir"], name + ".txt")
+        try:
+            body = rewrite(
+                fetch(cfg["upstreams"][name], cfg["fetch_timeout"]),
+                exit_uri=cfg["exit_uri"],
+                exit_name=cfg["exit_name"],
+            )
+            with open(cache_file, "wb") as f:
+                f.write(body)
+        except Exception as e:
+            sys.stderr.write(
+                "[rewriter] upstream %s failed: %r; serving cache\n" % (name, e)
+            )
+            if not os.path.exists(cache_file):
+                self.send_error(502, "upstream down and no cache")
+                return
+            with open(cache_file, "rb") as f:
+                body = f.read()
+
+        self.send_response(200)
+        self.send_header("Content-Type", "text/plain; charset=utf-8")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+
+# ---------------------------------------------------------------------------
+# Configuration
+# ---------------------------------------------------------------------------
+
+def load_config(environ=os.environ) -> dict:
+    """Read all configuration from the environment."""
+    upstreams_raw = environ.get("UPSTREAMS", "{}").strip()
+    try:
+        upstreams = json.loads(upstreams_raw)
+    except json.JSONDecodeError as e:
+        raise ValueError(
+            "UPSTREAMS must be a JSON object {name: url}, got: %r" % upstreams_raw
+        ) from e
+    if not isinstance(upstreams, dict) or not upstreams:
+        raise ValueError("UPSTREAMS must be a non-empty JSON object")
+
+    exit_uri = environ.get("EXIT_URI", "").strip()
+    if not exit_uri:
+        raise ValueError(
+            "EXIT_URI must be set, e.g. trojan://user@1.2.3.4:443?security=tls"
+        )
+
+    return {
+        "bind": environ.get("BIND", DEFAULT_BIND),
+        "port": int(environ.get("PORT", DEFAULT_PORT)),
+        "cache_dir": environ.get("CACHE_DIR", DEFAULT_CACHE_DIR),
+        "exit_uri": exit_uri,
+        "exit_name": (
+            environ.get("EXIT_NAME", DEFAULT_EXIT_NAME).strip() or DEFAULT_EXIT_NAME
+        ),
+        "fetch_timeout": int(environ.get("FETCH_TIMEOUT", DEFAULT_FETCH_TIMEOUT)),
+        "upstreams": upstreams,
+    }
+
+
+def main() -> int:
+    try:
+        cfg = load_config()
+    except ValueError as e:
+        print("[rewriter] bad configuration: %s" % e, file=sys.stderr)
+        return 1
+
+    os.makedirs(cfg["cache_dir"], exist_ok=True)
+    Handler.config = cfg
+    srv = http.server.ThreadingHTTPServer((cfg["bind"], cfg["port"]), Handler)
+    print(
+        "[rewriter] %d upstream(s); exit=%s; listening on %s:%d"
+        % (len(cfg["upstreams"]), cfg["exit_name"], cfg["bind"], cfg["port"]),
+        flush=True,
+    )
+    srv.serve_forever()
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
