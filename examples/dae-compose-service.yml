@@ -1,0 +1,75 @@
+# Service fragment for a DAE docker-compose stack (e.g. /opt/stacks/dae/compose.yaml).
+#
+# Paste the `sub-rewriter:` block into the existing top-level `services:` map,
+# next to your `dae:` service (keep the same indentation, two spaces):
+#
+#   services:
+#     dae:
+#       image: daeuniverse/dae:latest
+#       ...
+#
+#     sub-rewriter:        <-- this block
+#
+# Then create /opt/stacks/dae/sub-rewriter.env with your real values
+# (use ../.env.example as the template) and make sure it is NOT world-readable:
+#
+#   EXIT_URI=trojan://user@1.2.3.4:8888?security=tls&type=tcp
+#   EXIT_NAME=exit
+#   UPSTREAMS={"css": "https://provider.example.com/sub?token=..."}
+#
+# Finally point config.dae at it (DAE runs with network_mode: host, so
+# loopback works):
+#
+#   subscription {
+#       rewriten: 'http://127.0.0.1:5680/css'
+#   }
+#
+#   group {
+#       proxy {
+#           filter: subtag(rewriten) && name(keyword: 'exit-via-')
+#           policy: min_moving_avg
+#       }
+#   }
+#
+#   routing {
+#       fallback: proxy
+#   }
+
+  sub-rewriter:
+    image: ghcr.io/simonthecoder/dae-sub-rewriter:latest
+    container_name: sub-rewriter
+    restart: unless-stopped
+    env_file:
+      - ./sub-rewriter.env
+    environment:
+      # Inside the container it must listen on all interfaces; the published
+      # port below keeps it reachable from the host/DAE only.
+      BIND: 0.0.0.0
+      CACHE_DIR: /cache
+    ports:
+      # Loopback only: DAE (host network) reaches it at 127.0.0.1:5680 and the
+      # endpoint is never exposed to the LAN.
+      - "127.0.0.1:5680:5680"
+    volumes:
+      - ./sub-rewriter-cache:/cache
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - import urllib.request; urllib.request.urlopen('http://127.0.0.1:5680/healthz', timeout=3)
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 5s
+
+# Optional: add to the `dae:` service so it waits for the rewriter to be up
+# before fetching the subscription:
+#
+#     depends_on:
+#       sub-rewriter:
+#         condition: service_healthy
+#
+# Note: `depends_on` is only honoured when both services are in the same
+# compose project, and recreating `dae` (dockge will do it on save) is enough
+# to pick it up.

@@ -174,6 +174,26 @@ To build your own image instead of using the published one:
 docker build -t dae-sub-rewriter .
 ```
 
+### Next to a DAE container
+
+If DAE runs from a compose stack (typically `network_mode: host` + privileged,
+e.g. `/opt/stacks/dae/compose.yaml`), copy the `sub-rewriter:` block from
+[`examples/dae-compose-service.yml`](examples/dae-compose-service.yml) into
+that stack's `services:` map and put the secrets in a sibling
+`sub-rewriter.env` (template: [`.env.example`](.env.example)).
+
+The fragment publishes the endpoint on loopback only
+(`127.0.0.1:5680`), which is enough because DAE shares the host network, so
+`config.dae` still uses `http://127.0.0.1:5680/<name>`. It also ships a
+`/healthz` healthcheck, so you can pin startup order with:
+
+```yaml
+    dae:
+      depends_on:
+        sub-rewriter:
+          condition: service_healthy
+```
+
 ## Development
 
 ```bash
