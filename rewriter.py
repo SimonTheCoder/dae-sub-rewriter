@@ -116,9 +116,13 @@ def rewrite(raw: bytes, exit_uri: str, exit_name: str = DEFAULT_EXIT_NAME) -> by
         best.setdefault(hp, line)
 
     out = []
+    # An EXIT_URI may carry its own fragment (e.g. "...#vps61-trojan"); it is
+    # replaced by the per-channel name, otherwise the line would end up with a
+    # second "#" and dae would read the whole tail as one node name.
+    exit_base = exit_uri.split("#", 1)[0]
     for hp, line in best.items():
         name = sanitize(channel_name(line))
-        exit_line = f"{exit_uri}#{exit_name}-via-{name}"
+        exit_line = f"{exit_base}#{exit_name}-via-{name}"
         out.append(f"{exit_line} -> {line}")
     return ("\n".join(out) + "\n").encode("utf-8")
 

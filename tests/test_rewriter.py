@@ -84,6 +84,14 @@ class TestRewrite(unittest.TestCase):
     def test_empty_input(self):
         self.assertEqual(rewriter.rewrite(b"", EXIT_URI, EXIT_NAME), b"\n")
 
+    def test_exit_uri_fragment_is_replaced(self):
+        out = rewriter.rewrite(
+            self.SUB.encode(), EXIT_URI + "#vps61-trojan", EXIT_NAME
+        ).decode()
+        first = out.splitlines()[0]
+        self.assertEqual(first.count("#"), 2)  # our fragment + the channel's
+        self.assertTrue(first.startswith(EXIT_URI + "#myexit-via-United-States-01 -> "))
+
 
 class TestConfig(unittest.TestCase):
     def test_load_config(self):
