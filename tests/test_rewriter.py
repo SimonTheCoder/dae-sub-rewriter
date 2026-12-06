@@ -110,6 +110,41 @@ class TestRewrite(unittest.TestCase):
         self.assertEqual(first.count("#"), 2)  # our fragment + the channel's
         self.assertTrue(first.startswith(EXIT_URI + "#myexit-via-United-States-01 -> "))
 
+    def test_cjk_named_nodes_are_kept(self):
+        sub = (
+            "ss://abc@hk1.example.com:8388#%E9%A6%99%E6%B8%AF%2001\n"
+            "ss://abc@jp1.example.com:8388#%E6%97%A5%E6%9C%AC-%E4%B8%9C%E4%BA%AC\n"
+        )
+        lines = [
+            l
+            for l in rewriter.rewrite(sub.encode(), EXIT_URI, EXIT_NAME).decode().splitlines()
+            if l
+        ]
+        self.assertEqual(len(lines), 2)  # not mistaken for status lines
+        self.assertIn("#myexit-via-hk1.example.com-8388 -> ", lines[0])
+        self.assertIn("#myexit-via-jp1.example.com-8388 -> ", lines[1])
+
+    def test_status_lines_are_dropped(self):
+        sub = (
+            "ss://abc@h1.example.com:8388#%E5%89%A9%E4%BD%99%E6%B5%81%E9%87%8F%EF%BC%9A100GB\n"
+            "ss://abc@h2.example.com:8388#%E5%A5%97%E9%A4%90%E5%88%B0%E6%9C%9F%EF%BC%9A2026-01-01\n"
+            "ss://abc@h3.example.com:8388#%E5%AE%98%E7%BD%91%20example.com\n"
+            "ss://abc@h4.example.com:8388#Tokyo-01\n"
+        )
+        lines = [
+            l
+            for l in rewriter.rewrite(sub.encode(), EXIT_URI, EXIT_NAME).decode().splitlines()
+            if l
+        ]
+        self.assertEqual(len(lines), 1)
+        self.assertIn("Tokyo-01", lines[0])
+
+    def test_duplicate_labels_are_disambiguated(self):
+        sub = "ss://abc@a.example.com:1#Node\nss://abc@b.example.com:2#Node\n"
+        out = rewriter.rewrite(sub.encode(), EXIT_URI, EXIT_NAME).decode()
+        labels = [l.split("#myexit-via-")[1].split(" -> ")[0] for l in out.splitlines() if l]
+        self.assertEqual(labels, ["Node", "Node-2"])
+
 
 class TestConfig(unittest.TestCase):
     def test_load_config(self):

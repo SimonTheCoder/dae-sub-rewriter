@@ -24,7 +24,8 @@ you control one trusted server and want every node to terminate there.
 - Generic: any number of named upstreams, any exit URI (trojan / vless / ss / …)
 - All configuration via environment variables — **no hardcoded credentials**
 - Base64 and plain-text subscriptions; vmess JSON and fragment node names
-- Dedupes nodes by host:port, drops CJK status lines (剩余流量 / 套餐到期 …)
+- Dedupes nodes by host:port, drops provider notices (`剩余流量` / `套餐到期` …)
+  while keeping nodes whose names are Chinese or emoji-only
 - Disk cache with graceful fallback when an upstream is down
 - `GET /healthz` liveness probe
 
@@ -144,7 +145,7 @@ is reachable at that moment.
 | ------- | ----- |
 | No nodes appear after reload | `curl` the endpoint manually, then `journalctl -u dae -e` for subscription-fetch errors. An empty body usually means the upstream failed **and** no cache exists. |
 | Nodes appear but traffic fails | The exit URI is dialed directly from the DAE host, so it must be reachable there (TLS parameters, firewall, correct port). Channels are only used through it. |
-| Names look truncated or dash-replaced | Node names are sanitised to `[A-Za-z0-9._-]` and deduped by `host:port`; expected for emoji/spaced provider names. |
+| Names look truncated or dash-replaced | Node names are sanitised to `[A-Za-z0-9._-]`; a Chinese/emoji-only name falls back to its `host-port`, and colliding names get a `-2` suffix. Dedupe is by `host:port`. |
 | `subtag()` finds nothing | The tag lives in `subscription { }`, not in the URL; `subtag()` needs the tag, `name()` matches the node label. |
 
 ## Docker

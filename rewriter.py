@@ -94,42 +94,96 @@ def host_port(line: str) -> str:
     return line
 
 
-def has_cjk(s: str) -> bool:
-    return bool(re.search(r"[\u4e00-\u9fff]", s))
+# Subscription info notices ("剩余流量：100 GB", "套餐到期：…") are not nodes.
+# Match a keyword list rather than "contains CJK", so nodes with Chinese names
+# (香港 01, 美国-洛杉矶) survive instead of being dropped with the notices.
+STATUS_MARKERS = (
+    "剩余",
+    "流量",
+    "到期",
+    "过期",
+    "套餐",
+    "重置",
+    "官网",
+    "订阅",
+    "续费",
+    "购买",
+    "客服",
+    "群组",
+    "频道",
+    "通知",
+    "试用",
+    "邀请",
+    "expire",
+    "traffic",
+    "remain",
+    "valid until",
+    "subscription",
+)
+
+
+def is_status_line(name: str) -> bool:
+    low = name.lower()
+    return any(marker in low for marker in STATUS_MARKERS)
+
+
+def _slug(text: str) -> str:
+    return re.sub(r"[^0-9A-Za-z_.-]+", "-", text).strip("-")
 
 
 def sanitize(name: str) -> str:
     """Make a fragment-safe channel name (drop emoji/spaces, keep letters/digits/-_)."""
-    s = re.sub(r"[^0-9A-Za-z_-]+", "-", name).strip("-")
-    return s or "node"
+    return _slug(name) or "node"
+
+
+def has_cjk(text: str) -> bool:
+    return bool(re.search(r"[\u3400-\u9fff\uf900-\ufaff]", text))
+
+
+def channel_label(line: str, hp: str) -> str:
+    """Fragment label for a node: sanitised name, falling back to host:port.
+
+    A Chinese name slugs to digits only ("香港 01" -> "01"), which is useless
+    and collides across nodes, so such nodes are labelled by host:port. Emoji
+    prefixes are fine: "🇩🇪Germany 02" keeps its readable part.
+    """
+    name = channel_name(line)
+    if not has_cjk(name):
+        label = _slug(name)
+        if label:
+            return label
+    return _slug(hp) or "node"
 
 
 def rewrite(raw: bytes, exit_uri: str, exit_name: str = DEFAULT_EXIT_NAME) -> bytes:
     """Turn a raw upstream subscription into DAE proxy-chain lines.
 
-    Nodes are deduped by host:port; status/info lines (CJK fragments like
-    剩余流量 / 套餐到期) are skipped. Each surviving node becomes a channel
-    chained through the configured exit.
+    Nodes are deduped by host:port and provider notices (剩余流量 / 套餐到期 / …)
+    are skipped by keyword, not by script, so Chinese-named nodes are kept.
+    Each surviving node becomes a channel chained through the configured exit.
     """
-    best = {}  # host:port -> line with a clean (non-CJK) name, if any
+    best = {}  # host:port -> node line (first one wins)
     for line in decode_subscription(raw).splitlines():
         line = line.strip()
         if not line or line.startswith("#") or "://" not in line:
             continue
-        hp = host_port(line)
-        name = channel_name(line)
-        if has_cjk(name):
-            continue  # status/info line, not a node
-        best.setdefault(hp, line)
+        if is_status_line(channel_name(line)):
+            continue  # "剩余流量：100GB" style notice, not a node
+        best.setdefault(host_port(line), line)
 
     out = []
     # An EXIT_URI may carry its own fragment (e.g. "...#vps61-trojan"); it is
     # replaced by the per-channel name, otherwise the line would end up with a
     # second "#" and dae would read the whole tail as one node name.
     exit_base = exit_uri.split("#", 1)[0]
+    out, used = [], set()
     for hp, line in best.items():
-        name = sanitize(channel_name(line))
-        exit_line = f"{exit_base}#{exit_name}-via-{name}"
+        label = channel_label(line, hp)
+        unique, n = label, 2
+        while unique in used:  # two nodes may share a name
+            unique, n = f"{label}-{n}", n + 1
+        used.add(unique)
+        exit_line = f"{exit_base}#{exit_name}-via-{unique}"
         out.append(f"{exit_line} -> {line}")
     return ("\n".join(out) + "\n").encode("utf-8")
 
