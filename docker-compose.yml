@@ -1,6 +1,9 @@
 services:
   rewriter:
-    build: .
+    # Published by .github/workflows/docker.yml on every push to main.
+    image: ghcr.io/simonthecoder/dae-sub-rewriter:latest
+    # Uncomment to always pick up the newest `latest` when (re)starting:
+    # pull_policy: always
     ports:
       - "5680:5680"
     environment:
@@ -8,6 +11,9 @@ services:
       EXIT_URI: "trojan://user@1.2.3.4:8888?security=tls&type=tcp"
       EXIT_NAME: "exit"
       UPSTREAMS: '{"css": "https://provider.example.com/sub?token=CHANGE_ME"}'
+    # Or keep credentials out of this file and use an env file instead:
+    # env_file:
+    #   - .env
     volumes:
       - ./cache:/cache
     restart: unless-stopped

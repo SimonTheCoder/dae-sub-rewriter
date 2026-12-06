@@ -153,6 +153,13 @@ A prebuilt image is published to GitHub Container Registry on every push to
 `main`:
 
 ```bash
+docker compose up -d
+```
+
+Compose pulls `ghcr.io/simonthecoder/dae-sub-rewriter:latest` rather than
+building. To run it without Compose:
+
+```bash
 docker run -d -p 5680:5680 \
   -e BIND=0.0.0.0 \
   -e EXIT_URI="trojan://user@1.2.3.4:8888?security=tls&type=tcp" \
@@ -161,11 +168,10 @@ docker run -d -p 5680:5680 \
   ghcr.io/simonthecoder/dae-sub-rewriter:latest
 ```
 
-Or build locally:
+To build your own image instead of using the published one:
 
 ```bash
-docker compose up -d --build
-# or: docker build -t dae-sub-rewriter .
+docker build -t dae-sub-rewriter .
 ```
 
 ## Development
